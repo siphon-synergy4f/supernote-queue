@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>→ Supernote</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 520px; margin: 60px auto; padding: 20px; color: #1a1a1a; }
+    h2 { font-size: 1.4em; margin-bottom: 0.3em; }
+    .status { padding: 18px; border-radius: 10px; margin: 20px 0; font-size: 1em; line-height: 1.5; }
+    .processing { background: #fff8e1; color: #795548; }
+    .success    { background: #e8f5e9; color: #2e7d32; }
+    .error      { background: #ffebee; color: #c62828; }
+    input  { width: 100%; padding: 12px; font-size: 1em; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; margin: 8px 0; }
+    button { width: 100%; padding: 14px; font-size: 1em; background: #1a73e8; color: #fff; border: none; border-radius: 8px; cursor: pointer; margin: 6px 0; }
+    button:active { opacity: 0.8; }
+    .small { font-size: 0.85em; color: #666; margin-top: 8px; }
+    #setup { display: none; }
+  </style>
+</head>
+<body>
+  <h2>→ Supernote</h2>
+  <div id="status" class="status processing">Starting…</div>
+
+  <div id="setup">
+    <p>One-time setup: paste your GitHub token (needs <code>repo</code> + <code>workflow</code> scopes).</p>
+    <input type="password" id="pat" placeholder="ghp_… or gho_…">
+    <button onclick="savePat()">Save and send</button>
+    <p class="small">The token is stored only on this device (localStorage). This page is static — nothing is sent to any server except GitHub.</p>
+  </div>
+
+  <script>
+  var REPO = 'siphon-synergy4f/supernote-magazine-sync';
+
+  function status(msg, type) {
+    var el = document.getElementById('status');
+    el.textContent = msg;
+    el.className = 'status ' + (type || 'processing');
+  }
+
+  function savePat() {
+    var v = document.getElementById('pat').value.trim();
+    if (!v) { status('Enter a token first.', 'error'); return; }
+    localStorage.setItem('sn_pat', v);
+    document.getElementById('setup').style.display = 'none';
+    run(v);
+  }
+
+  function run(pat) {
+    // Article data is base64-encoded JSON in the URL hash.
+    // Bookmarklet: window.location = queue.html#BASE64_DATA
+    var hash = location.hash.slice(1);
+    if (!hash) {
+      status('No article data. Use the bookmarklet while viewing an article.', 'error');
+      return;
+    }
+
+    var data;
+    try {
+      data = JSON.parse(decodeURIComponent(escape(atob(hash))));
+    } catch(e) {
+      status('Could not parse article data: ' + e, 'error');
+      return;
+    }
+
+    status('Sending "' + (data.title || 'article') + '" to Supernote…', 'processing');
+
+    var fileContent = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+    var filename = 'article-' + Date.now() + '.json';
+
+    fetch('https://api.github.com/repos/' + REPO + '/contents/queue/' + filename, {
+      method: 'PUT',
+      headers: {
+        'Authorization': 'token ' + pat,
+        'Content-Type': 'application/json',
+        'Accept': 'application/vnd.github+json'
+      },
+      body: JSON.stringify({ message: 'Queue article for Supernote', content: fileContent })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.commit) {
+        status('Sent! EPUB will appear in Dropbox /Supernote/Articles/ in about 1 minute.', 'success');
+      } else if (d.message && d.message.indexOf('Bad credentials') !== -1) {
+        localStorage.removeItem('sn_pat');
+        status('Bad token. Re-enter it below.', 'error');
+        document.getElementById('setup').style.display = 'block';
+      } else {
+        status('GitHub error: ' + (d.message || JSON.stringify(d)), 'error');
+      }
+    })
+    .catch(function(e) { status('Network error: ' + e, 'error'); });
+  }
+
+  // Boot
+  var pat = localStorage.getItem('sn_pat');
+  if (!pat) {
+    status('One-time setup needed.', 'processing');
+    document.getElementById('setup').style.display = 'block';
+  } else {
+    run(pat);
+  }
+  </script>
+</body>
+</html>
