@@ -26,11 +26,12 @@
     <p>One-time setup: paste your GitHub token (needs <code>repo</code> + <code>workflow</code> scopes).</p>
     <input type="password" id="pat" placeholder="ghp_… or gho_…">
     <button onclick="savePat()">Save and send</button>
-    <p class="small">The token is stored only on this device (localStorage). This page is static — nothing is sent to any server except GitHub.</p>
+    <p class="small">Stored only in this browser's localStorage — never sent anywhere except GitHub.</p>
   </div>
 
   <script>
   var REPO = 'siphon-synergy4f/supernote-magazine-sync';
+  var WORKFLOW = 'article-to-epub.yml';
 
   function status(msg, type) {
     var el = document.getElementById('status');
@@ -47,27 +48,59 @@
   }
 
   function run(pat) {
-    // Article data is base64-encoded JSON in the URL hash.
-    // Bookmarklet: window.location = queue.html#BASE64_DATA
     var hash = location.hash.slice(1);
     if (!hash) {
-      status('No article data. Use the bookmarklet while viewing an article.', 'error');
+      status('No article data. Use the Shortcut or bookmarklet while viewing an article.', 'error');
       return;
     }
 
-    var data;
-    try {
-      data = JSON.parse(decodeURIComponent(escape(atob(hash))));
-    } catch(e) {
-      status('Could not parse article data: ' + e, 'error');
-      return;
+    // Detect mode: plain URL (from Shortcut) vs base64 JSON (from bookmarklet)
+    if (hash.indexOf('http') === 0 || hash.indexOf('https') === 0) {
+      var articleUrl = decodeURIComponent(hash);
+      status('Queuing: ' + articleUrl.substring(0, 60) + '…', 'processing');
+      dispatchWorkflow(pat, articleUrl);
+    } else {
+      // base64 JSON from bookmarklet — full article HTML included
+      var data;
+      try {
+        data = JSON.parse(decodeURIComponent(escape(atob(hash))));
+      } catch(e) {
+        status('Could not parse article data: ' + e, 'error');
+        return;
+      }
+      status('Sending "' + (data.title || 'article') + '"…', 'processing');
+      putQueueFile(pat, data);
     }
+  }
 
-    status('Sending "' + (data.title || 'article') + '" to Supernote…', 'processing');
+  // Called by Shortcut (URL-only mode): triggers workflow_dispatch with the URL.
+  // GitHub Actions fetches and parses the article server-side.
+  function dispatchWorkflow(pat, url) {
+    fetch('https://api.github.com/repos/' + REPO + '/actions/workflows/' + WORKFLOW + '/dispatches', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'token ' + pat,
+        'Content-Type': 'application/json',
+        'Accept': 'application/vnd.github+json'
+      },
+      body: JSON.stringify({ ref: 'main', inputs: { url: url } })
+    })
+    .then(function(r) {
+      if (r.status === 204) {
+        status('Sent! EPUB will appear in Dropbox /Supernote/Articles/ in about 1 minute.', 'success');
+      } else {
+        return r.json().then(function(d) {
+          handleError(pat, d);
+        });
+      }
+    })
+    .catch(function(e) { status('Network error: ' + e, 'error'); });
+  }
 
+  // Called by bookmarklet (full HTML mode): writes a queue file directly.
+  function putQueueFile(pat, data) {
     var fileContent = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
     var filename = 'article-' + Date.now() + '.json';
-
     fetch('https://api.github.com/repos/' + REPO + '/contents/queue/' + filename, {
       method: 'PUT',
       headers: {
@@ -81,18 +114,23 @@
     .then(function(d) {
       if (d.commit) {
         status('Sent! EPUB will appear in Dropbox /Supernote/Articles/ in about 1 minute.', 'success');
-      } else if (d.message && d.message.indexOf('Bad credentials') !== -1) {
-        localStorage.removeItem('sn_pat');
-        status('Bad token. Re-enter it below.', 'error');
-        document.getElementById('setup').style.display = 'block';
       } else {
-        status('GitHub error: ' + (d.message || JSON.stringify(d)), 'error');
+        handleError(pat, d);
       }
     })
     .catch(function(e) { status('Network error: ' + e, 'error'); });
   }
 
-  // Boot
+  function handleError(pat, d) {
+    if (d.message && d.message.indexOf('Bad credentials') !== -1) {
+      localStorage.removeItem('sn_pat');
+      status('Bad token — enter it again below.', 'error');
+      document.getElementById('setup').style.display = 'block';
+    } else {
+      status('GitHub error: ' + (d.message || JSON.stringify(d)), 'error');
+    }
+  }
+
   var pat = localStorage.getItem('sn_pat');
   if (!pat) {
     status('One-time setup needed.', 'processing');
