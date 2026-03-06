@@ -29,6 +29,12 @@
     <p class="small">Stored only in this browser's localStorage — never sent anywhere except GitHub.</p>
   </div>
 
+  <div id="manualEntry" style="display:none">
+    <p>Paste the article URL below:</p>
+    <input type="url" id="manualUrl" placeholder="https://…">
+    <button onclick="submitManual()">Send to Supernote</button>
+  </div>
+
   <script>
   var REPO = 'siphon-synergy4f/supernote-magazine-sync';
   var WORKFLOW = 'article-to-epub.yml';
@@ -47,10 +53,23 @@
     run(v);
   }
 
+  function submitManual() {
+    var url = document.getElementById('manualUrl').value.trim();
+    if (!url) { status('Enter a URL first.', 'error'); return; }
+    document.getElementById('manualEntry').style.display = 'none';
+    var pat = localStorage.getItem('sn_pat');
+    status('Queuing: ' + url.substring(0, 60) + '…', 'processing');
+    dispatchWorkflow(pat, url);
+  }
+
   function run(pat) {
     var hash = location.hash.slice(1);
+    // Decode in case iOS percent-encoded the fragment
+    try { hash = decodeURIComponent(hash); } catch(e) {}
+
     if (!hash) {
-      status('No article data. Use the Shortcut or bookmarklet while viewing an article.', 'error');
+      status('No article URL received — paste it below.', 'error');
+      document.getElementById('manualEntry').style.display = 'block';
       return;
     }
 
